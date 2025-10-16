@@ -1,0 +1,1118 @@
+{
+  "name": "n8n_workflow_scrap",
+  "nodes": [
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "e7e06105-2954-444f-ae18-864dfa455186",
+              "name": "user input",
+              "value": "={{ $json.body.init }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        368,
+        -272
+      ],
+      "id": "b3e987fb-658d-43de-9c76-90eadf30c9d2",
+      "name": "user input"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        1168,
+        32
+      ],
+      "id": "e692d50d-ca7d-4b4f-bffd-ca57bdf7971e",
+      "name": "Return Result to Caller"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "7cc4119c-0384-4778-935f-ba134da960e7",
+              "name": "message",
+              "value": "={{ $json.agent_message }}",
+              "type": "string"
+            },
+            {
+              "id": "7f1aaf21-b2f4-4aa9-829b-43141aa5fba7",
+              "name": "status",
+              "value": "=cancelled",
+              "type": "string"
+            },
+            {
+              "id": "63cb9691-b496-43d6-91a8-749d1788474d",
+              "name": "timestamp",
+              "value": "={{ new Date().toISOString() }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        976,
+        32
+      ],
+      "id": "8f0ca94a-58c5-40ab-87bc-d641b96f772d",
+      "name": "Log Invalid Input"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "29e9dbbb-5fc7-4072-aa52-46e30e4dab5c",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": "true",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        976,
+        -288
+      ],
+      "id": "034ed3f0-3dec-4833-b619-fbea1fed28bf",
+      "name": "Check if Valid to Search"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.siliconflow.cn/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"Qwen/Qwen3-8B\",\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": \"你是一个爬取图片关键信息提取器，请你以最快速度完成分析。请分析用户输入并返回含有status,keyword,number这三个参数的JSON：若输入具体明确如“40张橘猫在窗台的图片”则返回status为ok和关键词；若输入笼统如“动物”或输入为乱码无意义内容如“asdf123”则返回status为invalid且keyword和number为空。只返回纯净JSON，无任何额外文字、标点、空格或换行。用户输入是：{{ $json['user input'] }}\"\n    }\n  ],\n  \"max_tokens\": 64,\n  \"temperature\": 0.1\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        688,
+        -272
+      ],
+      "id": "4619a496-12c8-455d-bd9b-6afd5f609b9e",
+      "name": "Extract Keyword with AI",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "QVibyXaWUhVErcVM",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const aiResponse = $input.first().json;\nlet result;\n\ntry {\n  // 尝试解析 AI 返回的 JSON 字符串\n  if (typeof aiResponse.choices?.[0]?.message?.content === 'string') {\n    result = JSON.parse(aiResponse.choices[0].message.content.trim());\n  } else {\n    result = aiResponse.choices?.[0]?.message?.content;\n  }\n} catch (e) {\n  // 解析失败，标记无效\n  return {\n    json: {\n      keyword: \"\",\n      agent_message: \"❌ 输入解析失败，任务已取消。\",\n      valid: false\n    }\n  };\n}\n\n// 默认输出（拦截状态）\nlet output = {\n  json: {\n    keyword: \"\",\n    agent_message: \"⚠️ 未知状态，任务已取消。\",\n    valid: false\n  }\n};\n\n// 只有 status 为 \"ok\" 时才放行\nif (result?.status === \"ok\" && result?.keyword) {\n  output.json.keyword = result.keyword.trim();\n  output.json.agent_message = \"✅ 关键词质量优秀，开始搜索。\";\n  output.json.valid = true;\n} \n// suggestion 和 invalid 都拦截\nelse if (result?.status === \"suggestion\") {\n  output.json.agent_message = `⚠️ 关键词过于宽泛，任务已取消。AI 建议：“${result.keyword}”。`;\n  output.json.valid = false;\n} \nelse if (result?.status === \"invalid\") {\n  output.json.agent_message = \"❌ 输入无效或无法识别，任务已取消。请提供具体、明确的图片描述。\";\n  output.json.valid = false;\n}\n\nreturn output;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        832,
+        -272
+      ],
+      "id": "20c89022-7320-47e0-be15-92d44ede8513",
+      "name": "Extract Keyword"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 从上游获取关键词和参数\nconst keyword = $input.first().json.keyword;\nconst imagesPerPage = 35; // Bing 每页35张\nconst totalPages = 1;     // 你想爬几页？先设2页测试\n\nconst tasks = [];\n\nfor (let i = 0; i < totalPages; i++) {\n  const first = 1 + (i * imagesPerPage); // Bing 的分页参数\n  tasks.push({\n    json: {\n      keyword: keyword,\n      first: first,\n      page: i + 1\n    }\n  });\n}\n\nreturn tasks; // 返回多个任务，供下游循环处理"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1440,
+        -272
+      ],
+      "id": "39dcbf21-26b1-43ce-9141-e16b0a655137",
+      "name": "Generate Search Tasks"
+    },
+    {
+      "parameters": {
+        "url": "https://www.bing.com/images/async",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "={{ $json.keyword }}"
+            },
+            {
+              "name": "first",
+              "value": "={{ $json.first }}"
+            },
+            {
+              "name": "count",
+              "value": "35"
+            },
+            {
+              "name": "qft",
+              "value": "+filterui:imagesize-large"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+            },
+            {
+              "name": "Referer",
+              "value": "https://www.bing.com/"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "text"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1872,
+        0
+      ],
+      "id": "81e0c87c-e74e-45bf-b49b-2233e0f70cf0",
+      "name": "Search Bing Images"
+    },
+    {
+      "parameters": {
+        "operation": "extractHtmlContent",
+        "extractionValues": {
+          "values": [
+            {
+              "key": "images",
+              "cssSelector": "a.iusc",
+              "returnValue": "attribute",
+              "attribute": "m",
+              "returnArray": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.html",
+      "typeVersion": 1.2,
+      "position": [
+        2048,
+        0
+      ],
+      "id": "4dae8c6b-c3a3-4093-b9dd-dad694cb29f0",
+      "name": "HTML Extract"
+    },
+    {
+      "parameters": {
+        "jsCode": "const mAttributes = $input.first().json.images || [];\nconst imageUrls = [];\n\nfor (const mStr of mAttributes) {\n  if (!mStr) continue; // 跳过空字符串\n\n  try {\n    const mObj = JSON.parse(mStr);\n    \n    // 关键：检查 murl 是否存在且是一个有效的 HTTP/HTTPS URL\n    if (mObj.murl && typeof mObj.murl === 'string' && mObj.murl.startsWith('http')) {\n      imageUrls.push(mObj.murl);\n    } else {\n      console.log(\"跳过无效 URL:\", mObj.murl);\n    }\n  } catch (e) {\n    console.log(\"JSON 解析失败:\", e.message);\n    // 跳过解析失败的条目\n  }\n}\n\nreturn {\n  json: {\n    image_urls: imageUrls\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2224,
+        0
+      ],
+      "id": "63bb4526-abbc-4e83-bbcf-f66fe3856203",
+      "name": "Parse Image URLs"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 获取循环中所有页面的输出\nconst allPageResults = $input.all();\n\n// 合并所有页面的 image_urls 数组\nconst allImageUrls = allPageResults\n  .flatMap(item => item.json.image_urls || []) // 提取每个页面的URL数组\n  .filter(url => url && typeof url === 'string'); // 过滤掉无效的URL\n\n// 去重（可选，但强烈建议）\nconst uniqueUrls = [...new Set(allImageUrls)];\n\nreturn {\n  json: {\n    all_image_urls: uniqueUrls,\n    total_count: uniqueUrls.length\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1888,
+        -272
+      ],
+      "id": "5e90844a-28ed-4b1f-a7fe-0fbdc2e41732",
+      "name": "Merge All URLs"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        1696,
+        -272
+      ],
+      "id": "900c452b-9675-4e27-a9af-247d591cdc80",
+      "name": "Loop Over Items1"
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "all_image_urls",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        2048,
+        -272
+      ],
+      "id": "f29903bd-b494-49a2-970f-588eacb3fac6",
+      "name": "Split Out"
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.all_image_urls }}",
+        "options": {
+          "allowUnauthorizedCerts": true,
+          "lowercaseHeaders": true,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "file"
+            }
+          },
+          "timeout": 10000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2240,
+        -272
+      ],
+      "id": "0ef7e1b9-e446-457c-8edd-a0bdae3f1904",
+      "name": "Download Image"
+    },
+    {
+      "parameters": {
+        "operation": "binaryToPropery",
+        "binaryPropertyName": "=data",
+        "destinationKey": "base64",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "position": [
+        2640,
+        -272
+      ],
+      "id": "9ffd08f0-9267-4e42-a3b7-85857952748d",
+      "name": "Convert to Base64"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.siliconflow.cn/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"THUDM/GLM-4.1V-9B-Thinking\",\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": [\n        {\n          \"type\": \"text\",\n          \"text\": \"你是一个图片质量审核员。请判断这张图片是否适合用于大模型训练。如果符合以下任一条件，请返回‘REJECT’：\\n1. 是卡通、插画、漫画、示意图\\n2. 是AI生成图像\\n3. 有明显水印或Logo遮挡主体导致模糊\\n4. 主体模糊、不清晰\\n5. 是屏幕截图或网页截图\\n\\n否则，返回‘ACCEPT’。必须返回‘ACCEPT’或‘REJECT’其中一个，不要任何其他文字。禁止返回空值，禁止不返回东西\"\n        },\n        {\n          \"type\": \"image_url\",\n          \"image_url\": {\n            \"url\": \"data:image/webp;base64,{{ $json.base64 }}\"\n          }\n        }\n      ]\n    }\n  ],\n  \"max_tokens\": 10\n  \n\n\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2800,
+        -272
+      ],
+      "id": "8c40ee8b-448f-452f-9d37-d16005affa62",
+      "name": "VLM Filter Low Quality Images",
+      "executeOnce": false,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "QVibyXaWUhVErcVM",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "791f76fc-b627-403c-b74d-2d44ed4ef6a9",
+              "leftValue": "={{ $json.vlm_decision }}",
+              "rightValue": "ACCEPT",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {
+          "ignoreCase": false
+        }
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3136,
+        -272
+      ],
+      "id": "d45b71f4-32f1-426f-8fbb-f226d74b6dc0",
+      "name": "Is High Quality?"
+    },
+    {
+      "parameters": {
+        "jsCode": "return items.map(item => {\n  const rawContent = item.json.choices[0].message.content;\n  const match = rawContent.match(/<\\|begin_of_box\\|>(ACCEPT|REJECT)<\\|end_of_box\\|>/);\n  const decision = match ? match[1] : \"\";\n\n  return {\n    json: {\n      ...item.json,           // ✅ 保留所有原始字段（包括 keyword）\n      vlm_decision: decision  // ✅ 添加新字段\n    },\n    binary: item.binary       // ✅ 保留图片二进制\n  };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2976,
+        -272
+      ],
+      "id": "427d1fcd-b3fe-44f4-a8af-454eeb711b76",
+      "name": "Code"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        3216,
+        0
+      ],
+      "id": "b49e5204-af0e-4281-b65e-bf1dbffd853b",
+      "name": "No Operation, do nothing"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.siliconflow.cn/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"THUDM/GLM-4.1V-9B-Thinking\",\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": [\n        {\n          \"type\": \"text\",\n          \"text\": \"你是一位图片标注专家。请严格按以下要求分析图片：\\n\\n1. 描述必须包含：主体、状态、实验方法、放大倍数（如可识别）。\\n2. 使用学术术语，避免口语化。\\n3. 如果图中有标尺，请估算物体尺寸。\\n4. 如果无法识别具体内容，返回“无法识别，请人工复核”。\\n\\n请只返回描述文本，不要任何其他文字。禁止返回无法识别\"\n        },\n        {\n          \"type\": \"image_url\",\n          \"image_url\": {\n            \"url\": \"data:image/webp;base64,{{ $('Convert to Base64').item.json.base64 }}\"\n          }\n        }\n      ]\n    }\n  ],\n  \"max_tokens\": 512\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3440,
+        -224
+      ],
+      "id": "d36b64bc-7838-4e02-adcb-aad1421916ad",
+      "name": "VLM Academic Labelling",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "QVibyXaWUhVErcVM",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        2416,
+        0
+      ],
+      "id": "48a67b2d-a965-46fd-82f6-fed26a40bae2",
+      "name": "No Operation, do nothing1"
+    },
+    {
+      "parameters": {
+        "command": "=mkdir -p /home/node/images/{{ $json.keyword }}"
+      },
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [
+        1280,
+        -480
+      ],
+      "id": "2c01af03-faac-40bf-9786-e98f815f430b",
+      "name": "Create Keyword Folder"
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "={{ $('Input parameters').first().json.path }}/{{ $('Input parameters').first().json.filename }}/{{ $itemIndex }}.jpg",
+        "options": {
+          "append": false
+        }
+      },
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        4256,
+        -448
+      ],
+      "id": "b3c038e4-9d5c-40a6-b609-52d8fa71fe1b",
+      "name": "Save Image"
+    },
+    {
+      "parameters": {
+        "fieldsToAggregate": {
+          "fieldToAggregate": [
+            {}
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        4880,
+        -336
+      ],
+      "id": "0e6bb5ef-ed52-4414-a2ea-6f64f201e8e6",
+      "name": "Collect Final Results"
+    },
+    {
+      "parameters": {
+        "jsCode": "const allItems = $input.all(); // 获取所有成功处理的图片\n\nreturn {\n  json: {\n    status: \"success\",\n    message: `✅ 成功为关键词“${allItems[0]?.json.keyword}”生成了 ${allItems.length} 张高质量教学图片数据集。`,\n    timestamp: new Date().toISOString()\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5040,
+        -336
+      ],
+      "id": "2b31ccea-7431-4afd-a9c7-bb3b1ce3aee5",
+      "name": "Code1"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "f34e4985-a044-4157-9d81-d1f598d34658",
+              "leftValue": "={{$binary.data.mimeType}}",
+              "rightValue": "image/",
+              "operator": {
+                "type": "string",
+                "operation": "contains"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2416,
+        -272
+      ],
+      "id": "5031d45b-5025-4cc4-b1bb-8712eba92fc3",
+      "name": "If real"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "b2abd7d8-20c8-45bd-a6d5-f9d5793f0dfc",
+              "name": "xml_content",
+              "value": "={{ $json.choices[0].message.content }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        3680,
+        -224
+      ],
+      "id": "8824426d-c291-4d62-8a7f-dc8496b84c38",
+      "name": "Extract xml"
+    },
+    {
+      "parameters": {
+        "operation": "toText",
+        "sourceProperty": "xml_content",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        3936,
+        -224
+      ],
+      "id": "69c4693d-0a2d-4f72-a186-5a56b67f1534",
+      "name": "Convert xml to binary"
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "={{ $('Input parameters').first().json.path }}/{{ $('Input parameters').first().json.filename }}/{{ $itemIndex }}.xml",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        4256,
+        -224
+      ],
+      "id": "9c7a7492-57fb-4162-98f2-a73c0f112e96",
+      "name": "Read/Write Files from Disk"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a213926c-2bdb-4a5f-8223-17e5062cf246",
+              "name": "final",
+              "value": "={{ $('Download Image').item.json.all_image_urls }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        3440,
+        -448
+      ],
+      "id": "c138e192-d07f-4f82-ae0b-b48211691338",
+      "name": "prepare to save"
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.final }}",
+        "options": {
+          "allowUnauthorizedCerts": true,
+          "lowercaseHeaders": true,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "file"
+            }
+          },
+          "timeout": 10000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3808,
+        -448
+      ],
+      "id": "90c84c81-2d6e-4646-968e-4552b7467896",
+      "name": "Download nice Image"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "8832f56d-0b41-40b1-a839-74569c216f87",
+              "name": "filename",
+              "value": "={{ $json.keyword }}",
+              "type": "string"
+            },
+            {
+              "id": "abb49ddd-a096-46b2-bb19-7889a6408079",
+              "name": "path",
+              "value": "/home/node/images",
+              "type": "string"
+            },
+            {
+              "id": "c44f9445-3fbf-45c7-94dc-87c4f6822b2b",
+              "name": "keyword",
+              "value": "={{ $json.keyword }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1248,
+        -304
+      ],
+      "id": "8e0c36b7-1e54-49b9-a21c-4dc11f569712",
+      "name": "Input parameters"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "scrap",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        80,
+        -272
+      ],
+      "id": "23428c82-8fa8-462b-b71e-f577dd4d843c",
+      "name": "Webhook",
+      "webhookId": "a6bea478-5179-4640-b352-48aac801f3b0"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        5248,
+        -336
+      ],
+      "id": "6c240a6e-bd85-4c11-be2b-63f4e7f4af88",
+      "name": "Respond to Webhook"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        4672,
+        -336
+      ],
+      "id": "3d49eccc-e1b3-46b0-9342-819b69e1eb36",
+      "name": "Merge"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "user input": {
+      "main": [
+        [
+          {
+            "node": "Extract Keyword with AI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Invalid Input": {
+      "main": [
+        [
+          {
+            "node": "Return Result to Caller",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check if Valid to Search": {
+      "main": [
+        [
+          {
+            "node": "Input parameters",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Create Keyword Folder",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Invalid Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Keyword with AI": {
+      "main": [
+        [
+          {
+            "node": "Extract Keyword",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Keyword": {
+      "main": [
+        [
+          {
+            "node": "Check if Valid to Search",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Search Tasks": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search Bing Images": {
+      "main": [
+        [
+          {
+            "node": "HTML Extract",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTML Extract": {
+      "main": [
+        [
+          {
+            "node": "Parse Image URLs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Image URLs": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Over Items1": {
+      "main": [
+        [
+          {
+            "node": "Merge All URLs",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Search Bing Images",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge All URLs": {
+      "main": [
+        [
+          {
+            "node": "Split Out",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Out": {
+      "main": [
+        [
+          {
+            "node": "Download Image",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download Image": {
+      "main": [
+        [
+          {
+            "node": "If real",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Convert to Base64": {
+      "main": [
+        [
+          {
+            "node": "VLM Filter Low Quality Images",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "VLM Filter Low Quality Images": {
+      "main": [
+        [
+          {
+            "node": "Code",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code": {
+      "main": [
+        [
+          {
+            "node": "Is High Quality?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is High Quality?": {
+      "main": [
+        [
+          {
+            "node": "VLM Academic Labelling",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "prepare to save",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "No Operation, do nothing",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "VLM Academic Labelling": {
+      "main": [
+        [
+          {
+            "node": "Extract xml",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Keyword Folder": {
+      "main": [
+        []
+      ]
+    },
+    "Save Image": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collect Final Results": {
+      "main": [
+        [
+          {
+            "node": "Code1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If real": {
+      "main": [
+        [
+          {
+            "node": "Convert to Base64",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "No Operation, do nothing1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract xml": {
+      "main": [
+        [
+          {
+            "node": "Convert xml to binary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Convert xml to binary": {
+      "main": [
+        [
+          {
+            "node": "Read/Write Files from Disk",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read/Write Files from Disk": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "prepare to save": {
+      "main": [
+        [
+          {
+            "node": "Download nice Image",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download nice Image": {
+      "main": [
+        [
+          {
+            "node": "Save Image",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Input parameters": {
+      "main": [
+        [
+          {
+            "node": "Generate Search Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "user input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code1": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge": {
+      "main": [
+        [
+          {
+            "node": "Collect Final Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "35a79b61-4384-418d-9e9a-a4a2606bdc4f",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "4650a154ff4e09bb9b39bdc943ab32e57dd8723ceeb5ce0fd2716500615cbfc8"
+  },
+  "id": "nx5MAwjAhaUQt4ru",
+  "tags": []
+}
